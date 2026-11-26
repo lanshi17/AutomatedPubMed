@@ -287,6 +287,13 @@ class Downloader:
             if prev and prev.get("status") != "ok" and not retry_failed:
                 continue
             todo.append(rec)
+        # Never-attempted records first, then the oldest failures.  Without
+        # this, every restart re-tries the same head of the CSV and starves
+        # the rest of the pool.
+        def rank(rec: Record) -> tuple[int, str]:
+            row = self.state.get(rec.key)
+            return (0 if row is None else 1, (row or {}).get("ts") or "")
+        todo.sort(key=rank)
         if limit:
             todo = todo[:limit]
         counts: dict[str, int] = {}
@@ -299,7 +306,7 @@ class Downloader:
         # The cap must cover a challenge wait plus navigation and PDF fetch,
         # otherwise a page that is about to clear gets killed mid-check.
         cap = max(300, self.cfg.timeout_ms // 1000 * 4,
-                  int(self.cfg.wall_wait_s) * max(1, self.cfg.resolve_rounds) + 240)
+                  int(self.cfg.wall_wait_s) * max(1, self.cfg.resolve_rounds) + 600)
         try:
             for i, rec in enumerate(todo, 1):
                 if can_alarm:
