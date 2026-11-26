@@ -225,3 +225,8 @@ pubmed_search.csv
 data/*.csv
 !data/csv-ultrasound-set.csv
 data/*.pmids.txt
+
+# Local corpus artifacts (multi-GB archives, dedupe workdir, zipped source set)
+dedupe/
+pubmed_split/
+zip_src/
