@@ -91,6 +91,78 @@ def cmd_verify(args) -> int:
     return 0
 
 
+def _dated(prefix: str) -> str:
+    from datetime import datetime
+    return f"data/{prefix}_{datetime.now().strftime('%Y%m%d')}.csv"
+
+
+def cmd_search(args) -> int:
+    """Query PubMed and write a web-export-format CSV (no downloads)."""
+    from . import search as search_mod
+
+    queries = search_mod.load_queries(files=args.query_file, root=args.query_root,
+                                      terms=args.query)
+    res = search_mod.search(queries, args.out, ymin=args.ymin, ymax=args.ymax,
+                            limit=args.limit, log=print)
+    print("\n== search ==")
+    for name, n in res["per_query"].items():
+        print(f"  {name:14s} {n}")
+    print(f"  {'unique':14s} {res['unique']}")
+    print(f"  {'written':14s} {res['written']}")
+    if res["missing"]:
+        print(f"  {'withdrawn':14s} {len(res['missing'])}")
+    if args.corpus:
+        new = search_mod.only_new(res["rows"], args.corpus)
+        new_path = args.new_out or _dated("search_new")
+        search_mod.write_csv(new_path, new)
+        print(f"  {'not in corpus':14s} {len(new)} -> {new_path}")
+    return 0
+
+
+def cmd_pipeline(args) -> int:
+    """Search -> CSV -> new-record delta -> detached download workers."""
+    from . import pipeline as pipe_mod
+    from . import search as search_mod
+
+    out_csv = args.out_csv or _dated("pubmed_search")
+    new_csv = args.new_csv or _dated("search_new")
+    queries = search_mod.load_queries(files=args.query_file, root=args.query_root,
+                                      terms=args.query)
+    res = search_mod.search(queries, out_csv, ymin=args.ymin, ymax=args.ymax,
+                            limit=args.limit, log=print)
+    new = pipe_mod.filter_new(res["rows"], args.corpus)
+    els_csv = None
+    queue = new
+    if args.split_elsevier:
+        queue, els = pipe_mod.split_elsevier(new)
+        els_csv = args.elsevier_csv or _dated("search_new_elsevier")
+        search_mod.write_csv(els_csv, els)
+    search_mod.write_csv(new_csv, queue)
+
+    print("\n== pipeline ==")
+    print(f"  export        {res['written']:6d} -> {out_csv}")
+    print(f"  new           {len(new):6d} (corpus {args.corpus})")
+    if els_csv:
+        print(f"  elsevier hold {len(els):6d} -> {els_csv}")
+    print(f"  queue         {len(queue):6d} -> {new_csv}")
+    if not queue:
+        print("nothing new to download")
+        return 0
+    if args.no_launch:
+        print("--no-launch: workers not started")
+        return 0
+    started = pipe_mod.launch(new_csv, args.out, shards=args.shards, port=args.port,
+                              log_dir=args.log_dir, hard_timeout=args.hard_timeout,
+                              dry_run=args.dry_run, log=print)
+    print(f"  workers       {len(started)}")
+    if els_csv:
+        print("  Elsevier: run `python -m pubmed_dl login --urls "
+              "https://www.sciencedirect.com/`, then")
+        print(f"    python -m pubmed_dl run --csv {els_csv} --out {args.out} "
+              f"--port 9380 --oa-first --retry-failed")
+    return 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="pubmed_dl")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -142,6 +214,42 @@ def main(argv=None) -> int:
     vf.add_argument("--min-sim", type=float, default=0.35)
     vf.add_argument("--csv", help="reconcile disk files before verifying")
     vf.set_defaults(func=cmd_verify)
+
+    sr = sub.add_parser("search", help="query PubMed and export a CSV (no downloads)")
+    sr.add_argument("--out", required=True, help="CSV path to write")
+    sr.add_argument("--query", action="append", help="PubMed query (repeatable)")
+    sr.add_argument("--query-file", action="append", help="file with a query (repeatable)")
+    sr.add_argument("--query-root", help="directory with query.txt/query_broad.txt/query_cases.txt")
+    sr.add_argument("--ymin", type=int, default=1800)
+    sr.add_argument("--ymax", type=int)
+    sr.add_argument("--limit", type=int, help="first N PMIDs (smoke tests)")
+    sr.add_argument("--corpus", help="existing corpus CSV: also write the PMID delta")
+    sr.add_argument("--new-out", help="where to write the delta CSV")
+    sr.set_defaults(func=cmd_search)
+
+    pl = sub.add_parser("pipeline", help="search PubMed, export CSV, start downloads")
+    pl.add_argument("--out", default="downloads", help="download/state directory")
+    pl.add_argument("--out-csv", help="search export path (default data/pubmed_search_<date>.csv)")
+    pl.add_argument("--new-csv", help="queue path (default data/search_new_<date>.csv)")
+    pl.add_argument("--elsevier-csv", help="Elsevier hold path")
+    pl.add_argument("--corpus", default="data/pubmed_search_plus_zip.csv",
+                    help="existing corpus used for the new-record delta")
+    pl.add_argument("--query", action="append")
+    pl.add_argument("--query-file", action="append")
+    pl.add_argument("--query-root")
+    pl.add_argument("--ymin", type=int, default=1800)
+    pl.add_argument("--ymax", type=int)
+    pl.add_argument("--limit", type=int)
+    pl.add_argument("--shards", type=int, default=8)
+    pl.add_argument("--port", type=int, default=9330)
+    pl.add_argument("--log-dir")
+    pl.add_argument("--hard-timeout", type=int, default=5400,
+                    help="seconds before a stuck worker is killed and restarted")
+    pl.add_argument("--split-elsevier", action=argparse.BooleanOptionalAction,
+                    default=True, help="hold 10.1016 records for a cleared SD session")
+    pl.add_argument("--no-launch", action="store_true")
+    pl.add_argument("--dry-run", action="store_true", help="print worker commands only")
+    pl.set_defaults(func=cmd_pipeline)
 
     args = p.parse_args(argv)
     return args.func(args)

@@ -21,7 +21,9 @@ import logging
 import sys
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime
 from functools import partial
+from pathlib import Path
 from typing import Annotated, Any
 
 from anyio import to_thread
@@ -243,6 +245,59 @@ async def pubmed_verify(
         return await _blocking(api.verify, out, min_sim=min_sim, csv=csv)
     except Exception as exc:
         return _error(exc)
+
+
+@mcp.tool(
+    name="pubmed_search",
+    annotations={
+        "title": "Search PubMed and export a CSV",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": True,
+    },
+)
+async def pubmed_search(
+    queries: Annotated[list[str] | None,
+                       Field(description="PubMed query strings (repeatable)")] = None,
+    query_root: Annotated[str, Field(
+        description="Directory with query.txt/query_broad.txt/query_cases.txt")] = "",
+    out: Annotated[str, Field(
+        description="CSV path (default data/pubmed_search_<date>.csv)")] = "",
+    corpus: Annotated[str, Field(
+        description="Existing corpus CSV; also report/write the PMID delta")] = "",
+    limit: Annotated[int | None, Field(ge=1, description="First N PMIDs")] = None,
+) -> dict[str, Any]:
+    """Run PubMed queries via E-utilities and write a web-export-format CSV.
+
+    The file is directly consumable by `pubmed_download_csv` / `pubmed-dl run`.
+    Returns per-query hit counts, `unique`, `written`, `withdrawn`, `path`, and
+    — when `corpus` is given — `new` and `new_csv` for records absent from it.
+    """
+    try:
+        return await to_thread.run_sync(
+            partial(_search_sync, queries or [], query_root, out, corpus, limit))
+    except Exception as exc:
+        return _error(exc)
+
+
+def _search_sync(queries: list[str], query_root: str, out: str, corpus: str,
+                 limit: int | None) -> dict[str, Any]:
+    from . import search as search_mod
+
+    qs = search_mod.load_queries(terms=queries, root=query_root or None)
+    path = Path(out) if out else Path(f"data/pubmed_search_{datetime.now():%Y%m%d}.csv")
+    res = search_mod.search(qs, path, limit=limit, log=lambda *_: None)
+    payload = {k: v for k, v in res.items() if k != "rows"}
+    payload["missing"] = len(res["missing"])
+    payload["path"] = str(res["path"])
+    if corpus:
+        new = search_mod.only_new(res["rows"], corpus)
+        new_path = path.with_name(f"{path.stem}_new.csv")
+        search_mod.write_csv(new_path, new)
+        payload["new"] = len(new)
+        payload["new_csv"] = str(new_path)
+    return payload
 
 
 # -- plumbing -------------------------------------------------------------

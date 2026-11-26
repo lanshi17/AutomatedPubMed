@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 import logging
+import os
 import signal
 import threading
 import random
@@ -23,8 +24,13 @@ from .publishers import (ACT_PREFIXES, PdfResult, PROXY_FALLBACK_PREFIXES,
 from .records import Record, load_csv, title_similarity
 
 
-class RecordTimeout(Exception):
-    pass
+class RecordTimeout(BaseException):
+    """Per-record wall-clock cap.
+
+    Derives from BaseException so the deep ``except Exception`` recovery
+    handlers in the resolver cannot swallow it and leave the worker wedged on
+    a hung DevTools call.
+    """
 
 
 def _alarm_handler(signum, frame):
@@ -301,21 +307,42 @@ class Downloader:
                 try:
                     row = self.process_one(rec)
                 except RecordTimeout:
-                    try:
-                        self.browser.reset()
-                    except Exception:
-                        pass
                     row = {"key": rec.key, "pmid": rec.pmid, "doi": rec.doi,
                            "status": "error", "detail": f"record timeout after {cap}s",
                            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+                    # Record first: recovery below may wedge the CDP session,
+                    # and a worker restarted afterwards must not retry this
+                    # record forever.
                     self._append_state(row)
+                    try:
+                        self.browser.reset()
+                    except BaseException:
+                        try:
+                            if can_alarm:
+                                signal.setitimer(signal.ITIMER_REAL, 90)
+                            self.browser.restart()
+                        except BaseException:
+                            # Browser is unusable; let the supervisor restart us.
+                            os._exit(75)
+                        finally:
+                            if can_alarm:
+                                signal.setitimer(signal.ITIMER_REAL, 0)
+                    finally:
+                        if can_alarm:
+                            signal.setitimer(signal.ITIMER_REAL, 0)
                 except Exception as exc:  # keep the batch alive
                     detail = repr(exc)[:300]
                     if "TargetClosed" in detail or "Target page" in detail or "crash" in detail:
                         try:
+                            if can_alarm:
+                                signal.setitimer(signal.ITIMER_REAL, 90)
                             self.browser.restart()
-                        except Exception as exc2:
-                            detail += f" | restart failed: {repr(exc2)[:120]}"
+                        except BaseException as exc2:
+                            # A wedged CDP session cannot be recovered in-process.
+                            os._exit(75)
+                        finally:
+                            if can_alarm:
+                                signal.setitimer(signal.ITIMER_REAL, 0)
                     row = {"key": rec.key, "pmid": rec.pmid, "doi": rec.doi,
                            "status": "error", "detail": detail,
                            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds")}

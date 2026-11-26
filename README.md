@@ -108,6 +108,15 @@ browser-act browser create --type chrome --name pubmed-publishers \
 # 反爬站点的人工解锁（在 :0 桌面弹出 Chrome，人工完成验证码/登录一次）
 .venv/bin/python -m pubmed_dl login --urls https://www.sciencedirect.com/
 
+# 检索：PubMed 查询 → PubMed 导出格式 CSV（不下载）
+.venv/bin/python -m pubmed_dl search --query-root zip_src/fetal_us_genetic_20261026 \
+    --out data/pubmed_search_20261126.csv \
+    --corpus data/pubmed_search_plus_zip.csv --new-out data/search_new_20261126.csv
+
+# 一条命令：检索 → CSV → 与现有语料求差 → 起 N 个分片自动下载
+.venv/bin/python -m pubmed_dl pipeline --query-root zip_src/fetal_us_genetic_20261026 \
+    --corpus data/pubmed_search_plus_zip.csv --shards 8 --port 9330
+
 # 无 DOI 记录回填（Crossref 题名检索 + 年份校验，只补元数据、不下载）
 .venv/bin/python -m pubmed_dl.backfill pubmed_search.csv \
     --out data/search_recovered.csv --state-dir downloads
@@ -139,7 +148,30 @@ browser-act browser create --type chrome --name pubmed-publishers \
 | `PUBMED_DL_ACT_FIRST` | 空（关） | 设为 `1` 时，对已持有 clearance 的前缀优先走 browser-act（更稳但更慢） |
 | `PUBMED_DL_BROWSER_ACT` | `pubmed-publishers` | browser-act 浏览器名；空串关闭 browser-act 后端 |
 | `PUBMED_DL_PORT` | `9222` | `login` 使用的 CDP 端口 |
+| `NCBI_API_KEY` | 空 | NCBI E-utilities key（检索提速到 10 req/s；`PUBMED_DL_API_KEY` 同义） |
 | `PUBMED_DL_DISPLAY` | `:99` | 无头 Xvfb 显示号 |
+
+### 3.0 检索 → CSV → 自动下载
+
+`search` 用 E-utilities 直接把 PubMed 检索结果写成**与网站 “Save CSV” 逐字段一致**的
+文件（标题去尾句号、作者列表按 MEDLINE 规则补句号或 `, et al.`、团体作者用 `; ` 连接、
+`Create Date` 补零、citation 含 `doi:` 与 `Epub`），`run` 可以直接消费：
+
+| 命令 | 作用 |
+| --- | --- |
+| `search --out X.csv` | 只检索并导出；`--query`/`--query-file` 可重复，缺省读 `--query-root` 下的 `query.txt`/`query_broad.txt`/`query_cases.txt` 并集 |
+| `search --corpus OLD.csv --new-out NEW.csv` | 额外导出“不在旧语料里”的 PMID 差集 |
+| `pipeline` | 检索 → 导出 → 对 `--corpus` 求差 → 按 `--shards` 起后台下载分片（每片一个 log，崩了自动重启） |
+
+- 大结果集按出版年/月递归切分（ESearch `retstart` 上限 10k）；EFetch 每批 1500 条；
+- 输出排序为 PMID 升序，撤回记录（EFetch 无返回）计入 `withdrawn`；
+- `--split-elsevier`（默认开）把 `10.1016` 单独写一个文件：SD 需要先 `login` 过一次人工验证，
+  避免它在主队列里反复触发 420 s 配额冷却；
+- `pipeline` 默认 `--hard-timeout 5400`，卡死的工作进程被 kill 后由外层循环重启，
+  state 已写入的记录不会重试成死循环；
+- 设置 `NCBI_API_KEY`（或 `PUBMED_DL_API_KEY`）可把 E-utilities 限额从 3 req/s 提到 10 req/s。
+
+MCP 客户端可用 `pubmed_search` 工具（参数 `queries` / `query_root` / `out` / `corpus` / `limit`）。
 
 ### 3.1 安装为命令 / 作为 SDK 调用
 
