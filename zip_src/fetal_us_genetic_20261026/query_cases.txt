@@ -1,0 +1,3 @@
+("ultrasonography, prenatal"[mh] OR "prenatal ultrasound"[tiab] OR "fetal ultrasound"[tiab] OR "obstetric ultrasound"[tiab] OR "prenatal imaging"[tiab] OR "fetal imaging"[tiab] OR (("ultrasound"[tiab] OR "ultrasonography"[tiab] OR "sonograph*"[tiab]) AND ("prenatal"[tiab] OR "fetal"[tiab] OR "fetus"[tiab] OR "obstetric"[tiab] OR "antenatal"[tiab]))) 
+AND 
+("case reports"[pt] OR "case report"[tiab] OR "case reports"[tiab] OR "case series"[tiab])

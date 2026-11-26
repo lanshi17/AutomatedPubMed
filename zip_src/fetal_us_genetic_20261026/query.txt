@@ -1,0 +1,7 @@
+("ultrasound"[tiab] OR "ultrasonography, prenatal"[mh] OR "prenatal diagnosis"[mh] OR "prenatal ultrasound"[tiab] OR "fetal ultrasound"[tiab]) 
+AND
+ ("fetus"[mh] OR "fetal"[tiab] OR "fetus"[tiab] OR "prenatal"[tiab]) 
+AND 
+(karyotyping[tiab] OR karyotype[tiab] OR "chromosome analysis"[mh] OR "microarray analysis"[mh] OR "chromosomal microarray"[tiab] OR CMA[tiab] OR "in situ hybridization, fluorescence"[mh] OR FISH[tiab] OR "CNV-seq"[tiab] OR "copy number variation sequencing"[tiab] OR "low-pass whole genome sequencing"[tiab] OR "exome sequencing"[mh] OR "whole exome sequencing"[tiab] OR WES[tiab] OR "targeted panel"[tiab] OR "gene panel"[tiab] OR "multiplex ligation-dependent probe amplification"[tiab] OR MLPA[tiab] OR "sequence analysis"[mh] OR "Sanger sequencing"[tiab] OR "whole genome sequencing"[mh] OR WGS[tiab] OR "polymerase chain reaction"[mh] OR PCR[tiab] OR "DNA, mitochondrial"[mh] OR "mitochondrial DNA sequencing"[tiab] OR "mtDNA sequencing"[tiab]) 
+AND 
+(anomal*[tiab] OR malformation*[tiab] OR "congenital abnormalities"[mh] OR "soft marker"[tiab] OR "nuchal translucency"[tiab] OR "ventriculomegaly"[tiab] OR "cardiac defect"[tiab] OR "congenital heart defect"[tiab] OR "nasal bone"[tiab] OR "echogenic bowel"[tiab] OR "pyelectasis"[tiab] OR "hydronephrosis"[tiab] OR "skeletal dysplasia"[tiab] OR "cleft lip"[tiab] OR "polyhydramnios"[tiab] OR "oligohydramnios"[tiab]) NOT (review[pt] OR "systematic review"[pt] OR meta-analysis[pt])

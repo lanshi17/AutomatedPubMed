@@ -226,7 +226,11 @@ data/*.csv
 !data/csv-ultrasound-set.csv
 data/*.pmids.txt
 
-# Local corpus artifacts (multi-GB archives, dedupe workdir, zipped source set)
+# Local corpus artifacts (multi-GB archives, dedupe workdir, zipped source set).
+# The PubMed query definitions are pipeline input and stay tracked.
 dedupe/
 pubmed_split/
-zip_src/
+zip_src/**
+!zip_src/fetal_us_genetic_20261026/
+zip_src/fetal_us_genetic_20261026/*
+!zip_src/fetal_us_genetic_20261026/query*.txt
