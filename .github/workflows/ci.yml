@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+      - name: Byte-compile
+        run: python -m compileall -q pubmed_dl
+      - name: Import smoke test
+        run: python -c "import pubmed_dl, pubmed_dl.api, pubmed_dl.cli, pubmed_dl.pipeline, pubmed_dl.search; print(pubmed_dl.__version__)"
