@@ -173,6 +173,30 @@ browser-act browser create --type chrome --name pubmed-publishers \
 
 MCP 客户端可用 `pubmed_search` 工具（参数 `queries` / `query_root` / `out` / `corpus` / `limit`）。
 
+### 3.0.1 每日自动检索（systemd --user）
+
+`scripts/daily_pipeline.sh` + `scripts/systemd/pubmed-dl-daily.{service,timer}` 把
+“检索 → 差集 → 下载 → 回写语料”做成每天的常驻任务：
+
+```bash
+cp scripts/systemd/pubmed-dl-daily.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now pubmed-dl-daily.timer
+loginctl enable-linger "$USER"        # 未登录也运行（本机已开启）
+```
+
+- 每天 03:30（±15 min 随机抖动，`Persistent=true` 补跑错过的当天）执行；
+- 产出：`data/pubmed_search_<date>.csv`（全量导出）、`data/search_new_<date>.csv`（新记录队列）；
+- 以 `data/corpus_rolling.csv` 为滚动语料做差集，跑完把当天导出并回写（首次自动用
+  `data/pubmed_search_plus_zip.csv` 做种子）；
+- `10.1016` 单独写到 `data/search_new_elsevier_<date>.csv`，需要人工过一次 ScienceDirect
+  验证后单独跑：`python -m pubmed_dl run --csv <该文件> --port 9380 --oa-first --retry-failed`；
+- 下载分片运行在本 unit 的 cgroup 内，`TimeoutStartSec=12h`，SSH 断开不影响；
+- 可调环境变量：`DAILY_SHARDS`(6)、`DAILY_PORT`(9330)、`DAILY_MAX_TRIES`(4)、
+  `DAILY_HARD_TIMEOUT`(5400)、`DAILY_QUERY_ROOT`、`DAILY_CORPUS`；
+- 日志：`journalctl --user -u pubmed-dl-daily` 与 `downloads/logs/daily-<date>/shard*.log`；
+- 手动触发：`systemctl --user start pubmed-dl-daily.service`。
+
 ### 3.1 安装为命令 / 作为 SDK 调用
 
 ```bash

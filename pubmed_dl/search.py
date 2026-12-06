@@ -31,7 +31,10 @@ __all__ = [
     "COLS",
     "DEFAULT_QUERY_ROOT",
     "fetch_rows",
+    "corpus_pmids",
     "load_queries",
+    "merge_corpus",
+    "merge_files",
     "only_new",
     "search",
     "write_csv",
@@ -59,6 +62,16 @@ def _params(**kw) -> dict:
     return p
 
 
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_PROXY = urllib.request.build_opener()
+# None = untried, True = usable, False = give up on direct for this process.
+_direct_state: dict[str, bool | None] = {"ok": None}
+
+
+def _force_proxy() -> bool:
+    return os.environ.get("PUBMED_DL_NCBI_PROXY", "").lower() in ("1", "true", "yes")
+
+
 def _request(endpoint: str, params: dict, *, post: bool = False,
              timeout: int = 180, tries: int = 6) -> str:
     url = f"{EUTILS}/{endpoint}"
@@ -66,15 +79,34 @@ def _request(endpoint: str, params: dict, *, post: bool = False,
     if not post:
         url += "?" + urllib.parse.urlencode(params)
     last: Exception | None = None
-    for attempt in range(tries):
+    tried = 0
+
+    def attempt(opener, cap: float) -> str | None:
+        nonlocal last, tried
+        tried += 1
         try:
             req = urllib.request.Request(url, data=data, headers={"User-Agent": _UA})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with opener.open(req, timeout=cap) as resp:
                 return resp.read().decode("utf-8", "replace")
         except Exception as exc:  # noqa: BLE001 - transient network/5xx/429
             last = exc
-            time.sleep(2 + 2 * attempt)
-    raise RuntimeError(f"{endpoint} failed after {tries} tries: {last}")
+            return None
+
+    # Direct egress is much faster when the campus route to NCBI is healthy but
+    # can be blackholed for minutes; probe it briefly, then stay on the proxy.
+    if not _force_proxy() and _direct_state["ok"] is not False:
+        got = attempt(_DIRECT, min(timeout, 10.0))
+        if got is not None:
+            _direct_state["ok"] = True
+            return got
+        _direct_state["ok"] = False
+
+    for n in range(max(1, tries)):
+        got = attempt(_PROXY, timeout)
+        if got is not None:
+            return got
+        time.sleep(min(8, 2 + 2 * n))
+    raise RuntimeError(f"{endpoint} failed after {tried} tries: {last}")
 
 
 def esearch_count(term: str) -> int:
@@ -227,10 +259,71 @@ def _epub_date(article: ET.Element) -> str:
     return " ".join(p for p in (year, month, day) if p)
 
 
+def _make_row(*, pmid: str, title: str, author_items: list[tuple[str, bool]],
+              incomplete: bool, journal: str, date: str, volume: str = "",
+              number: str = "", pages: str = "", ids: dict[str, str] | None = None,
+              doi_alt: str = "", entrez: str = "") -> dict:
+    if title.endswith("."):
+        title = title[:-1]
+    authors = [name for name, _ in author_items]
+    rendered = ""
+    for i, (name, collective) in enumerate(author_items):
+        if i == 0:
+            rendered = name
+        else:
+            rendered += ("; " if collective else ", ") + name
+    ids = ids or {}
+    doi = ids.get("doi", "") or doi_alt
+    pmcid = ids.get("pmc", "")
+    if pmcid and not pmcid.upper().startswith("PMC"):
+        pmcid = "PMC" + pmcid
+    mid = ids.get("mid", "")
+    if mid and not mid.upper().startswith("NIHMS"):
+        mid = "NIHMS" + mid
+    y, m, d = (entrez.split("/") + ["", "", ""])[:3]
+    if y and m.isdigit() and d.isdigit():
+        entrez = f"{y}/{int(m):02d}/{int(d):02d}"
+    citation = _citation(journal, date, volume, number, pages)
+    year = re.sub(r"\D", "", date)[:4] or re.sub(r"\D", "", entrez)[:4]
+    return {
+        "PMID": pmid,
+        "Title": title,
+        "Authors": (rendered + (", et al." if incomplete else "."))
+                   if author_items else "",
+        "Citation": (citation + (f" doi: {doi}." if doi else "")),
+        "First Author": authors[0] if authors else "",
+        "Journal/Book": journal,
+        "Publication Year": year,
+        "Create Date": entrez,
+        "PMCID": pmcid,
+        "NIHMS ID": mid,
+        "DOI": doi,
+    }
+
+
+def _ids_of(node: ET.Element, path: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for aid in node.findall(path):
+        out[(aid.get("IdType") or "").lower()] = _text(aid)
+    return out
+
+
+def _entrez_of(node: ET.Element, path: str) -> str:
+    for pubdate in node.findall(path):
+        if (pubdate.get("PubStatus") or "").lower() == "entrez":
+            return "/".join(_text(pubdate.find(k)) for k in ("Year", "Month", "Day"))
+    return ""
+
+
 def parse_xml(payload: bytes | str) -> list[dict]:
-    """PubMed XML (rettype=abstract) -> export rows."""
+    """PubMed XML (rettype=abstract) -> export rows.
+
+    Handles both journal articles (PubmedArticle) and book chapters
+    (PubmedBookArticle, e.g. StatPearls), which share the export schema.
+    """
     root = ET.fromstring(payload)
     rows: list[dict] = []
+
     for pa in root.findall("PubmedArticle"):
         mc = pa.find("MedlineCitation")
         article = mc.find("Article") if mc is not None else None
@@ -239,68 +332,50 @@ def parse_xml(payload: bytes | str) -> list[dict]:
         pmid = _text(mc.find("PMID"))
         if not pmid:
             continue
-        title = _text(article.find("ArticleTitle")) or _text(article.find("Book/BookTitle"))
-        if title.endswith("."):
-            title = title[:-1]
-        author_items, incomplete = _authors(article)
-        authors = [name for name, _ in author_items]
-        rendered = ""
-        for i, (name, collective) in enumerate(author_items):
-            if i == 0:
-                rendered = name
-            else:
-                rendered += ("; " if collective else ", ") + name
-        journal = (_text(mc.find("MedlineJournalInfo/MedlineTA"))
-                   or _text(article.find("Journal/Title")))
         issue_el = article.find("Journal/JournalIssue")
-        date = _pubdate(issue_el)
-        volume = _text(issue_el.find("Volume")) if issue_el is not None else ""
-        number = _text(issue_el.find("Issue")) if issue_el is not None else ""
-        pages = _text(article.find("Pagination/MedlinePgn"))
-        citation = _citation(journal, date, volume, number, pages)
         epub = _epub_date(article)
+        row = _make_row(
+            pmid=pmid,
+            title=_text(article.find("ArticleTitle")) or _text(article.find("Book/BookTitle")),
+            author_items=_authors(article)[0],
+            incomplete=_authors(article)[1],
+            journal=(_text(mc.find("MedlineJournalInfo/MedlineTA"))
+                     or _text(article.find("Journal/Title"))),
+            date=_pubdate(issue_el),
+            volume=_text(issue_el.find("Volume")) if issue_el is not None else "",
+            number=_text(issue_el.find("Issue")) if issue_el is not None else "",
+            pages=_text(article.find("Pagination/MedlinePgn")),
+            ids=_ids_of(pa, "PubmedData/ArticleIdList/ArticleId"),
+            doi_alt=next((_text(el) for el in article.findall("ELocationID")
+                          if (el.get("EIdType") or "").lower() == "doi"), ""),
+            entrez=_entrez_of(pa, "PubmedData/History/PubMedPubDate"),
+        )
+        if epub:
+            row["Citation"] += f" Epub {epub}."
+        rows.append(row)
 
-        ids: dict[str, str] = {}
-        for aid in pa.findall("PubmedData/ArticleIdList/ArticleId"):
-            ids[(aid.get("IdType") or "").lower()] = _text(aid)
-        doi = ids.get("doi", "")
-        if not doi:
-            for el in article.findall("ELocationID"):
-                if (el.get("EIdType") or "").lower() == "doi":
-                    doi = _text(el)
-                    break
-        pmcid = ids.get("pmc", "")
-        if pmcid and not pmcid.upper().startswith("PMC"):
-            pmcid = "PMC" + pmcid
-        mid = ids.get("mid", "")
-        if mid and not mid.upper().startswith("NIHMS"):
-            mid = "NIHMS" + mid
-
-        entrez = ""
-        for pubdate in pa.findall("PubmedData/History/PubMedPubDate"):
-            if (pubdate.get("PubStatus") or "").lower() == "entrez":
-                entrez = "/".join(_text(pubdate.find(k)) for k in ("Year", "Month", "Day"))
-                break
-        y, m, d = (entrez.split("/") + ["", "", ""])[:3]
-        if y and m.isdigit() and d.isdigit():
-            entrez = f"{y}/{int(m):02d}/{int(d):02d}"
-
-        year = re.sub(r"\D", "", date)[:4] or re.sub(r"\D", "", entrez)[:4]
-        rows.append({
-            "PMID": pmid,
-            "Title": title,
-            "Authors": (rendered + (", et al." if incomplete else "."))
-                       if author_items else "",
-            "Citation": (citation + (f" doi: {doi}." if doi else "")
-                         + (f" Epub {epub}." if epub else "")),
-            "First Author": authors[0] if authors else "",
-            "Journal/Book": journal,
-            "Publication Year": year,
-            "Create Date": entrez,
-            "PMCID": pmcid,
-            "NIHMS ID": mid,
-            "DOI": doi,
-        })
+    for pb in root.findall("PubmedBookArticle"):
+        bd = pb.find("BookDocument")
+        if bd is None:
+            continue
+        pmid = _text(bd.find("PMID"))
+        if not pmid:
+            continue
+        book = bd.find("Book")
+        author_items, incomplete = _authors(bd)
+        rows.append(_make_row(
+            pmid=pmid,
+            title=_text(bd.find("ArticleTitle")),
+            author_items=author_items,
+            incomplete=incomplete,
+            journal=_text(book.find("BookTitle")) if book is not None else "",
+            date=_pubdate(book),
+            pages=_text(bd.find("Pagination/MedlinePgn")),
+            ids=_ids_of(bd, "ArticleIdList/ArticleId"),
+            doi_alt=next((_text(el) for el in bd.findall("ELocationID")
+                          if (el.get("EIdType") or "").lower() == "doi"), ""),
+            entrez=_entrez_of(pb, "PubmedBookData/History/PubMedPubDate"),
+        ))
     return rows
 
 
@@ -353,6 +428,34 @@ def load_queries(*, files: list[str | Path] | None = None,
     return [(n, t) for n, t in queries if t]
 
 
+def merge_corpus(corpus_csv: str | Path, rows: list[dict]) -> int:
+    """Upsert rows into a corpus CSV (by PMID) and rewrite it sorted."""
+    path = Path(corpus_csv)
+    known: dict[str, dict] = {}
+    if path.is_file():
+        for row in csv.DictReader(path.open(encoding="utf-8-sig")):
+            pmid = (row.get("PMID") or "").strip()
+            if pmid:
+                known[pmid] = row
+    for row in rows:
+        pmid = (row.get("PMID") or "").strip()
+        if pmid:
+            known[pmid] = row
+    ordered = [known[k] for k in sorted(known, key=int)]
+    write_csv(path, ordered)
+    return len(ordered)
+
+
+def merge_files(into: str | Path, *sources: str | Path) -> int:
+    """Upsert every row of `sources` into the CSV `into` (by PMID)."""
+    rows: list[dict] = []
+    for src in sources:
+        path = Path(src)
+        if path.is_file():
+            rows.extend(csv.DictReader(path.open(encoding="utf-8-sig")))
+    return merge_corpus(into, rows)
+
+
 def only_new(rows: list[dict], corpus_csv: str | Path) -> list[dict]:
     """Rows whose PMID is absent from an existing corpus CSV."""
     known = {r["PMID"].strip()
@@ -361,9 +464,19 @@ def only_new(rows: list[dict], corpus_csv: str | Path) -> list[dict]:
     return [r for r in rows if r["PMID"].strip() not in known]
 
 
+def corpus_pmids(corpus_csv: str | Path) -> set[str]:
+    path = Path(corpus_csv)
+    if not path.is_file():
+        return set()
+    return {r["PMID"].strip()
+            for r in csv.DictReader(path.open(encoding="utf-8-sig"))
+            if r.get("PMID")}
+
+
 def search(queries: list[tuple[str, str]], out: str | Path, *,
            ymin: int = 1800, ymax: int | None = None,
-           limit: int | None = None, log=None) -> dict:
+           limit: int | None = None, known: set[str] | None = None,
+           log=None) -> dict:
     """Run one or more PubMed queries and write a web-export-format CSV."""
     log = log or (lambda *_: None)
     all_ids: list[str] = []
@@ -375,9 +488,15 @@ def search(queries: list[tuple[str, str]], out: str | Path, *,
         log(f"{name}: {len(found)}")
     unique = list(dict.fromkeys(all_ids))
     unique.sort(key=int)
+    skipped = 0
+    if known:
+        before = len(unique)
+        unique = [p for p in unique if p not in known]
+        skipped = before - len(unique)
     if limit:
         unique = unique[:limit]
-    log(f"union: {len(all_ids)} -> unique {len(unique)}")
+    log(f"union: {len(all_ids)} -> unique {len(unique)}"
+        + (f" (skipped {skipped} already in corpus)" if skipped else ""))
 
     rows = fetch_rows(unique, log=log)
     rows.sort(key=lambda r: int(r["PMID"]))
@@ -387,4 +506,5 @@ def search(queries: list[tuple[str, str]], out: str | Path, *,
     log(f"wrote {path}: {len(rows)} rows"
         + (f" ({len(missing)} PMIDs no longer in PubMed)" if missing else ""))
     return {"per_query": per_query, "union": len(all_ids), "unique": len(unique),
-            "written": len(rows), "missing": missing, "path": str(path), "rows": rows}
+            "skipped": skipped, "written": len(rows), "missing": missing,
+            "path": str(path), "rows": rows}
