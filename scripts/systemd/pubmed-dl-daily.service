@@ -1,0 +1,14 @@
+[Unit]
+Description=PubMed daily search and PDF download
+Documentation=file:///data/yangzs/Projects/05_Tools/04_AutomatedPubMed/README.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/data/yangzs/Projects/05_Tools/04_AutomatedPubMed
+ExecStart=/data/yangzs/Projects/05_Tools/04_AutomatedPubMed/scripts/daily_pipeline.sh
+Environment=PUBMED_DL_PROFILE_BASE=%h/.cache/pubmed_dl_chrome
+TimeoutStartSec=12h
+Nice=10
+IOSchedulingClass=best-effort

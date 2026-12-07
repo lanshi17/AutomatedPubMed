@@ -128,8 +128,10 @@ def cmd_pipeline(args) -> int:
     new_csv = args.new_csv or _dated("search_new")
     queries = search_mod.load_queries(files=args.query_file, root=args.query_root,
                                       terms=args.query)
+    known = (search_mod.corpus_pmids(args.corpus)
+             if args.only_new and args.corpus else None)
     res = search_mod.search(queries, out_csv, ymin=args.ymin, ymax=args.ymax,
-                            limit=args.limit, log=print)
+                            limit=args.limit, known=known, log=print)
     new = pipe_mod.filter_new(res["rows"], args.corpus)
     els_csv = None
     queue = new
@@ -138,6 +140,9 @@ def cmd_pipeline(args) -> int:
         els_csv = args.elsevier_csv or _dated("search_new_elsevier")
         search_mod.write_csv(els_csv, els)
     search_mod.write_csv(new_csv, queue)
+    if args.corpus_update:
+        total = search_mod.merge_corpus(args.corpus_update, res["rows"])
+        print(f"  corpus        {total:6d} -> {args.corpus_update}")
 
     print("\n== pipeline ==")
     print(f"  export        {res['written']:6d} -> {out_csv}")
@@ -160,6 +165,15 @@ def cmd_pipeline(args) -> int:
               "https://www.sciencedirect.com/`, then")
         print(f"    python -m pubmed_dl run --csv {els_csv} --out {args.out} "
               f"--port 9380 --oa-first --retry-failed")
+    return 0
+
+
+def cmd_corpus_merge(args) -> int:
+    """Append/updates rows from one or more CSVs into a rolling corpus file."""
+    from . import search as search_mod
+
+    n = search_mod.merge_files(args.into, *args.source)
+    print(f"{n} rows -> {args.into}")
     return 0
 
 
@@ -247,9 +261,18 @@ def main(argv=None) -> int:
                     help="seconds before a stuck worker is killed and restarted")
     pl.add_argument("--split-elsevier", action=argparse.BooleanOptionalAction,
                     default=True, help="hold 10.1016 records for a cleared SD session")
+    pl.add_argument("--only-new", action="store_true",
+                    help="skip records already in --corpus before fetching metadata")
+    pl.add_argument("--corpus-update",
+                    help="merge this run's export into a rolling corpus CSV")
     pl.add_argument("--no-launch", action="store_true")
     pl.add_argument("--dry-run", action="store_true", help="print worker commands only")
     pl.set_defaults(func=cmd_pipeline)
+
+    cm = sub.add_parser("corpus-merge", help="upsert CSV rows into a corpus file")
+    cm.add_argument("--into", required=True)
+    cm.add_argument("--from", dest="source", action="append", required=True)
+    cm.set_defaults(func=cmd_corpus_merge)
 
     args = p.parse_args(argv)
     return args.func(args)
