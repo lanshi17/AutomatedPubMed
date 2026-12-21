@@ -1,0 +1,8 @@
+﻿final,label,n,share
+case_variant,双头阳性,13279,0.42521374363572323
+non-case_no_variant,双头阴性,12012,0.3846424797463896
+non-case_variant,非病例 + 变异阳性,3544,0.11348426142367671
+insufficient_variant,病例复核 + 变异阳性,1730,0.05539722693650133
+non-case_variant_review,非病例 + 变异复核,654,0.020942073073105128
+case_variant_review,病例阳性 + 变异复核,6,0.00019212911076243235
+insufficient_variant_review,双头复核带,4,0.00012808607384162156

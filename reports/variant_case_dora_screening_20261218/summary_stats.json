@@ -1,0 +1,119 @@
+{
+  "total": 31229,
+  "accepted": 13279,
+  "accepted_rate": 0.42521374363572323,
+  "retained": 13401,
+  "retained_rate": 0.4291203688878927,
+  "rejected": 17828,
+  "text_unavailable": 143,
+  "text_unavailable_rate": 0.004579077139837971,
+  "ocr_needed": 173,
+  "extract_errors": 0,
+  "case_positive": 13285,
+  "case_positive_rate": 0.4254058727464856,
+  "case_not_positive": 17944,
+  "noncase_n": 16210,
+  "case_review_n": 1734,
+  "variant_positive": 18553,
+  "variant_positive_rate": 0.5940952319959012,
+  "variant_review_n": 664,
+  "novariant_n": 12012,
+  "case_positive_not_accepted": 6,
+  "variant_only_extra": 5274,
+  "noncase_var_or_review": 4198,
+  "both_review_n": 4,
+  "unavail_accepted": 21,
+  "failopen_only": 122,
+  "en_n": 31166,
+  "zh_n": 63,
+  "accepted_en": 13262,
+  "accepted_zh": 17,
+  "zh_case_pos": 23,
+  "zh_var_pos": 17,
+  "th_case_en": 0.877,
+  "th_var_en": 0.687,
+  "th_case_zh": 0.823,
+  "th_var_zh": 0.935,
+  "score_corr": 0.9684972579170312,
+  "pages_corr": -0.2569740505173326,
+  "chi_dec": [
+    125.09992821309174,
+    1.3810324759996343e-24,
+    6,
+    0.06329209793229251
+  ],
+  "chi_src": [
+    2762.6924726964858,
+    0.0,
+    7,
+    0.29743168629934763
+  ],
+  "zip_rate": 0.8415602347255782,
+  "direct_rate": 0.40326340326340326,
+  "zip_share": 0.09276633897979442,
+  "dec1960_rate": 0.22916666666666666,
+  "dec1970_rate": 0.3314447592067989,
+  "dec1980_rate": 0.3720136518771331,
+  "dec1990_rate": 0.3941798941798942,
+  "dec2000_rate": 0.4651352231997393,
+  "dec2010_rate": 0.39909511784511786,
+  "dec2020_rate": 0.44337459880788627,
+  "prenat_n": 3000,
+  "prenat_rate": 0.37833333333333335,
+  "uog_n": 1728,
+  "uog_rate": 0.3929398148148148,
+  "rate_p1_2": 0.5465049104563836,
+  "rate_p21_30": 0.024305555555555556,
+  "rate_p31": 0.1262135922330097,
+  "pseudo_r2": 0.21237130112817182,
+  "logit_or_pages": 0.1913235333126845,
+  "logit_pages_lo": 0.18218287631132046,
+  "logit_pages_hi": 0.20092280427441775,
+  "or_chars": 1.3319053376189764,
+  "or_ocr": 0.9347034880233038,
+  "p_ocr": 0.8173604010163362,
+  "final_table": [
+    {
+      "final": "case_variant",
+      "label": "双头阳性",
+      "n": 13279,
+      "share": 0.42521374363572323
+    },
+    {
+      "final": "non-case_no_variant",
+      "label": "双头阴性",
+      "n": 12012,
+      "share": 0.3846424797463896
+    },
+    {
+      "final": "non-case_variant",
+      "label": "非病例 + 变异阳性",
+      "n": 3544,
+      "share": 0.11348426142367671
+    },
+    {
+      "final": "insufficient_variant",
+      "label": "病例复核 + 变异阳性",
+      "n": 1730,
+      "share": 0.05539722693650133
+    },
+    {
+      "final": "non-case_variant_review",
+      "label": "非病例 + 变异复核",
+      "n": 654,
+      "share": 0.020942073073105128
+    },
+    {
+      "final": "case_variant_review",
+      "label": "病例阳性 + 变异复核",
+      "n": 6,
+      "share": 0.00019212911076243235
+    },
+    {
+      "final": "insufficient_variant_review",
+      "label": "双头复核带",
+      "n": 4,
+      "share": 0.00012808607384162156
+    }
+  ]
+}
